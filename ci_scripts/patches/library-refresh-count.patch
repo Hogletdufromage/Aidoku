@@ -1,0 +1,84 @@
+diff --git a/Aidoku/App/Root/TabBarController.swift b/Aidoku/App/Root/TabBarController.swift
+index ae9ef105..90441eec 100644
+--- a/Aidoku/App/Root/TabBarController.swift
++++ b/Aidoku/App/Root/TabBarController.swift
+@@ -23,6 +23,7 @@ class TabBarController: UITabBarController {
+     private let searchController = SearchViewController()
+ 
+     private lazy var libraryProgressView = CircularProgressView(frame: CGRect(x: 0, y: 0, width: 20, height: 20))
++    private lazy var libraryRefreshCountLabel = UILabel()
+ 
+     private lazy var libraryRefreshAccessory: UIView = {
+         let view = UIView()
+@@ -32,6 +33,14 @@ class TabBarController: UITabBarController {
+         label.translatesAutoresizingMaskIntoConstraints = false
+         view.addSubview(label)
+ 
++        // checked / total, e.g. 6/68
++        libraryRefreshCountLabel.font = .monospacedDigitSystemFont(ofSize: UIFont.labelFontSize, weight: .regular)
++        libraryRefreshCountLabel.textColor = .secondaryLabel
++        libraryRefreshCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
++        libraryRefreshCountLabel.setContentHuggingPriority(.required, for: .horizontal)
++        libraryRefreshCountLabel.translatesAutoresizingMaskIntoConstraints = false
++        view.addSubview(libraryRefreshCountLabel)
++
+         libraryProgressView.radius = 12
+         libraryProgressView.translatesAutoresizingMaskIntoConstraints = false
+         view.addSubview(libraryProgressView)
+@@ -56,7 +65,10 @@ class TabBarController: UITabBarController {
+ 
+         NSLayoutConstraint.activate([
+             label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+-            label.trailingAnchor.constraint(equalTo: libraryProgressView.leadingAnchor, constant: -16),
++            label.trailingAnchor.constraint(equalTo: libraryRefreshCountLabel.leadingAnchor, constant: -8),
++
++            libraryRefreshCountLabel.trailingAnchor.constraint(equalTo: libraryProgressView.leadingAnchor, constant: -12),
++            libraryRefreshCountLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+             label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+             label.heightAnchor.constraint(equalToConstant: 48),
+ 
+@@ -237,6 +249,7 @@ extension TabBarController {
+ 
+     func showLibraryRefreshView() {
+         libraryProgressView.setProgress(value: 0, withAnimation: false)
++        libraryRefreshCountLabel.text = nil
+ 
+         if #available(iOS 26.0, *) {
+             setBottomAccessory(.init(contentView: libraryRefreshAccessory), animated: true)
+@@ -249,8 +262,9 @@ extension TabBarController {
+         }
+     }
+ 
+-    func setLibraryRefreshProgress(_ progress: Float) {
++    func setLibraryRefreshProgress(_ progress: Float, completed: Int64, total: Int64) {
+         libraryProgressView.setProgress(value: progress, withAnimation: true)
++        libraryRefreshCountLabel.text = "\(completed)/\(total)"
+     }
+ 
+     func hideAccessoryView() {
+diff --git a/Aidoku/Core/Library/Services/MangaManager.swift b/Aidoku/Core/Library/Services/MangaManager.swift
+index 50d266ec..642355a2 100644
+--- a/Aidoku/Core/Library/Services/MangaManager.swift
++++ b/Aidoku/Core/Library/Services/MangaManager.swift
+@@ -436,7 +436,11 @@ extension MangaManager {
+                         await tabController?.showLibraryRefreshView()
+ 
+                         self.onLibraryRefreshProgress = { progress in
+-                            tabController?.setLibraryRefreshProgress(Float(progress.fractionCompleted))
++                            tabController?.setLibraryRefreshProgress(
++                                Float(progress.fractionCompleted),
++                                completed: progress.completedUnitCount,
++                                total: progress.totalUnitCount
++                            )
+                             task?.progress.totalUnitCount = progress.totalUnitCount
+                             task?.progress.completedUnitCount = progress.completedUnitCount
+                             if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask {
+@@ -592,6 +596,8 @@ extension MangaManager {
+         let newDetails = await {
+             var results: [Int: AidokuRunner.Manga] = [:]
+             let progress = Progress(totalUnitCount: Int64(total))
++            // show 0/total before the first manga is checked
++            updateLibraryRefreshProgress(progress)
+ 
+             for manga in filteredManga {
+                 guard !Task.isCancelled else { return results }
