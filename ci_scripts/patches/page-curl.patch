@@ -11,10 +11,10 @@ index 4efe4737..211456b0 100644
                  "Reader.pagesToPreload": 2,
                  "Reader.pagedPageLayout": "auto",
 diff --git a/Aidoku/App/Resources/Localization/en.lproj/Localizable.strings b/Aidoku/App/Resources/Localization/en.lproj/Localizable.strings
-index 854aeafd..dbe67ee4 100644
+index 6df09047..4536666d 100644
 --- a/Aidoku/App/Resources/Localization/en.lproj/Localizable.strings
 +++ b/Aidoku/App/Resources/Localization/en.lproj/Localizable.strings
-@@ -579,6 +579,7 @@
+@@ -582,6 +582,7 @@
  "DISABLED" = "Disabled";
  "INVERT_TAP_ZONES" = "Invert Tap Zones";
  "ANIMATE_PAGE_TRANSITIONS" = "Animate Page Transitions";
@@ -34,8 +34,58 @@ index c3de4081..30e27e4f 100644
  "SOURCE_IMPORT_FAIL_TEXT" = "Échec de l’importation de la source. Assurez-vous que votre fichier .aix est valide.";
  "FILE_IMPORT_FAIL_TEXT" = "Échec de l’importation du fichier. Assurez-vous qu’il s’agit d’une archive CBZ ou ZIP valide contenant des images.";
  "NAME" = "Nom";
+diff --git a/Aidoku/Features/Reader/Page/ReaderPageView.swift b/Aidoku/Features/Reader/Page/ReaderPageView.swift
+index 89c169d3..5617aacb 100644
+--- a/Aidoku/Features/Reader/Page/ReaderPageView.swift
++++ b/Aidoku/Features/Reader/Page/ReaderPageView.swift
+@@ -38,6 +38,7 @@ class ReaderPageView: UIView {
+ 
+     private var imageWidthConstraint: NSLayoutConstraint?
+     private var imageHeightConstraint: NSLayoutConstraint?
++    private var imageXConstraint: NSLayoutConstraint?
+     private var imageTask: ImageTask?
+     private var sourceId: String?
+     private var shouldShowLiveTextButton = false
+@@ -109,6 +110,8 @@ class ReaderPageView: UIView {
+     }
+ 
+     func constrain() {
++        let imageXConstraint = imageView.centerXAnchor.constraint(equalTo: centerXAnchor)
++        self.imageXConstraint = imageXConstraint
+         NSLayoutConstraint.activate([
+             progressView.widthAnchor.constraint(equalToConstant: progressView.frame.width),
+             progressView.heightAnchor.constraint(equalToConstant: progressView.frame.height),
+@@ -117,7 +120,7 @@ class ReaderPageView: UIView {
+ 
+             imageView.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor),
+             imageView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+-            imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
++            imageXConstraint,
+             imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
+ 
+             dictionaryOverlayContainerView.topAnchor.constraint(equalTo: imageView.topAnchor),
+@@ -400,6 +403,19 @@ extension ReaderPageView {
+         return await setPageImage(url: extractedURL)
+     }
+ 
++    /// Pins the image to the left or right edge, or centers it (`.centerX`).
++    /// Two pages curling around a middle spine then touch, with no gap.
++    func alignImage(to edge: NSLayoutConstraint.Attribute) {
++        guard edge != imageXConstraint?.firstAttribute else { return }
++        imageXConstraint?.isActive = false
++        imageXConstraint = switch edge {
++            case .left: imageView.leftAnchor.constraint(equalTo: leftAnchor)
++            case .right: imageView.rightAnchor.constraint(equalTo: rightAnchor)
++            default: imageView.centerXAnchor.constraint(equalTo: centerXAnchor)
++        }
++        imageXConstraint?.isActive = true
++    }
++
+     // match image constraints with image size
+     func fixImageSize() {
+         guard imageView.image != nil, imageView.image!.size.width > 0 else { return }
 diff --git a/Aidoku/Features/Reader/ReaderSettingsView.swift b/Aidoku/Features/Reader/ReaderSettingsView.swift
-index ae7d0939..3b1bcfbc 100644
+index 2437dd3c..14c6f51c 100644
 --- a/Aidoku/Features/Reader/ReaderSettingsView.swift
 +++ b/Aidoku/Features/Reader/ReaderSettingsView.swift
 @@ -92,6 +92,16 @@ struct ReaderSettingsView: View {
@@ -56,10 +106,10 @@ index ae7d0939..3b1bcfbc 100644
                      Text(NSLocalizedString("TAP_ZONES"))
                  }
 diff --git a/Aidoku/Features/Reader/Readers/Paged/ReaderPagedViewController.swift b/Aidoku/Features/Reader/Readers/Paged/ReaderPagedViewController.swift
-index 08ae3907..4ada4264 100644
+index b86bcca4..1412bde4 100644
 --- a/Aidoku/Features/Reader/Readers/Paged/ReaderPagedViewController.swift
 +++ b/Aidoku/Features/Reader/Readers/Paged/ReaderPagedViewController.swift
-@@ -19,7 +19,8 @@ class ReaderPagedViewController: BaseObservingViewController {
+@@ -18,7 +18,8 @@ class ReaderPagedViewController: BaseObservingViewController {
      var readingMode: ReadingMode = .rtl {
          didSet(oldValue) {
              guard readingMode != oldValue else { return }
@@ -69,7 +119,7 @@ index 08ae3907..4ada4264 100644
                  pageViewController.remove()
                  pageViewController = makePageViewController()
                  configure()
-@@ -39,6 +40,13 @@ class ReaderPagedViewController: BaseObservingViewController {
+@@ -38,6 +39,15 @@ class ReaderPagedViewController: BaseObservingViewController {
      }
  
      private var splitWideImages = UserDefaults.standard.bool(forKey: "Reader.splitWideImages")
@@ -80,10 +130,12 @@ index 08ae3907..4ada4264 100644
 +    // Two pages curling around a middle spine, like an open book. The page view
 +    // controller then pairs single pages itself, so usesDoublePages stays off.
 +    private var usesMidSpine = false
++    // parity of the controller indices shown on the left of the spine
++    private var spineLeftParity = 0
      private var isolatedPages: Set<Int> = []
      private var manuallyIsolatedPages: Set<Int> = []
      private lazy var pagesToPreload = UserDefaults.standard.integer(forKey: "Reader.pagesToPreload")
-@@ -64,7 +72,23 @@ class ReaderPagedViewController: BaseObservingViewController {
+@@ -63,7 +73,23 @@ class ReaderPagedViewController: BaseObservingViewController {
      private lazy var pageViewController = makePageViewController()
  
      func makePageViewController() -> UIPageViewController {
@@ -108,7 +160,7 @@ index 08ae3907..4ada4264 100644
              transitionStyle: .scroll,
              navigationOrientation: readingMode == .vertical ? .vertical : .horizontal,
              options: nil
-@@ -98,6 +122,15 @@ class ReaderPagedViewController: BaseObservingViewController {
+@@ -97,6 +123,15 @@ class ReaderPagedViewController: BaseObservingViewController {
              self.updatePageLayout()
              self.move(toPage: self.currentPage, animated: false)
          }
@@ -124,7 +176,7 @@ index 08ae3907..4ada4264 100644
          addObserver(forName: "Reader.pagesToPreload") { [weak self] notification in
              self?.pagesToPreload = notification.object as? Int
                  ?? UserDefaults.standard.integer(forKey: "Reader.pagesToPreload")
-@@ -185,6 +218,22 @@ class ReaderPagedViewController: BaseObservingViewController {
+@@ -184,6 +219,27 @@ class ReaderPagedViewController: BaseObservingViewController {
                  default: return false
              }
          }()
@@ -139,6 +191,11 @@ index 08ae3907..4ada4264 100644
 +        }
 +        guard midSpine != usesMidSpine else { return }
 +        usesMidSpine = midSpine
++        if !midSpine {
++            for controller in pageViewControllers {
++                controller.pageView?.alignImage(to: .centerX)
++            }
++        }
 +        pageViewController.remove()
 +        pageViewController = makePageViewController()
 +        pageViewController.delegate = self
@@ -146,8 +203,8 @@ index 08ae3907..4ada4264 100644
 +        add(child: pageViewController)
      }
  
-     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-@@ -192,6 +241,7 @@ class ReaderPagedViewController: BaseObservingViewController {
+     override func viewWillDisappear(_ animated: Bool) {
+@@ -202,6 +258,7 @@ class ReaderPagedViewController: BaseObservingViewController {
  
          if usesAutoPageLayout {
              usesDoublePages = size.width > size.height
@@ -155,7 +212,7 @@ index 08ae3907..4ada4264 100644
              refreshChapter(startPage: currentPage)
          }
      }
-@@ -407,7 +457,7 @@ extension ReaderPagedViewController {
+@@ -417,7 +474,7 @@ extension ReaderPagedViewController {
  
          let previousViewControllers = pageViewController.viewControllers ?? []
          pageViewController.setViewControllers(
@@ -164,17 +221,33 @@ index 08ae3907..4ada4264 100644
              direction: forward ? .forward : .reverse,
              animated: animated
          ) { completed in
-@@ -420,6 +470,44 @@ extension ReaderPagedViewController {
+@@ -430,6 +487,60 @@ extension ReaderPagedViewController {
          }
      }
  
 +    /// The two pages shown around a middle spine, left page first.
 +    private func midSpinePair(around index: Int) -> [UIViewController] {
 +        let page = pageIndex(from: index)
-+        let first = spreadStart(for: page) == page ? index : index - 1
++        // a page shown alone (page offset) sits beside the one before it,
++        // so the next pair starts right after it
++        let first = spreadStart(for: page) == page && !isPageIsolated(page) ? index : index - 1
 +        let lower = pageViewControllers[safe: first] ?? ReaderBlankPageViewController()
 +        let higher = pageViewControllers[safe: first + 1] ?? ReaderBlankPageViewController()
-+        return readingMode == .rtl ? [higher, lower] : [lower, higher]
++        let leftIndex = readingMode == .rtl ? first + 1 : first
++        spineLeftParity = (leftIndex % 2 + 2) % 2
++        let pair = readingMode == .rtl ? [higher, lower] : [lower, higher]
++        pair.forEach(pinToSpine)
++        return pair
++    }
++
++    /// Pins a page against the middle spine so the two pages touch.
++    /// Pages keep their side until the pairing shifts (page offset).
++    private func pinToSpine(_ viewController: UIViewController) {
++        guard
++            let controller = viewController as? ReaderPageViewController,
++            let index = pageViewControllers.firstIndex(of: controller)
++        else { return }
++        controller.pageView?.alignImage(to: index % 2 == spineLeftParity ? .right : .left)
 +    }
 +
 +    /// Turns a whole spread around the middle spine, like a swipe would.
@@ -209,7 +282,43 @@ index 08ae3907..4ada4264 100644
      func loadPage(at index: Int) {
          guard index > 0, index <= displayPageCount else { return }
  
-@@ -839,6 +927,9 @@ extension ReaderPagedViewController {
+@@ -751,6 +862,18 @@ extension ReaderPagedViewController {
+     func toggleOffset() {
+         guard !isTransitioning, canToggleOffset() else { return }
+ 
++        if
++            usesMidSpine,
++            let shown = pageViewController.viewControllers?
++                .compactMap({ getIndex(of: $0) })
++                .map({ pageIndex(from: $0) })
++                .filter({ (1...displayPageCount).contains($0) })
++                .min()
++        {
++            // the current page isn't updated on the chapter info spread
++            currentPage = shown
++        }
++
+         let head = findSegmentHead()
+         guard isPagePairable(head) else { return }
+ 
+@@ -802,11 +925,13 @@ extension ReaderPagedViewController {
+ 
+     private func canToggleOffset() -> Bool {
+         guard
+-            usesDoublePages,
++            usesDoublePages || usesMidSpine,
+             displayPageCount > 1,
+             chapter != nil,
+-            let vc = pageViewController.viewControllers?.first,
+-            let idx = getIndex(of: vc, pos: .first)
++            // around a middle spine, the left page can be a blank or info page
++            let idx = usesMidSpine
++                ? pageViewController.viewControllers?.compactMap({ getIndex(of: $0) }).max()
++                : pageViewController.viewControllers?.first.flatMap({ getIndex(of: $0, pos: .first) })
+         else { return false }
+         let page = pageIndex(from: idx)
+         return page >= 1 && page <= displayPageCount
+@@ -849,6 +974,9 @@ extension ReaderPagedViewController {
  // MARK: - Reader Delegate
  extension ReaderPagedViewController: ReaderReaderDelegate {
      func moveLeft() {
@@ -219,7 +328,7 @@ index 08ae3907..4ada4264 100644
          guard !isTransitioning else { return }
          if
              let currentViewController = pageViewController.viewControllers?.first,
-@@ -862,6 +953,9 @@ extension ReaderPagedViewController: ReaderReaderDelegate {
+@@ -872,6 +1000,9 @@ extension ReaderPagedViewController: ReaderReaderDelegate {
      }
  
      func moveRight() {
@@ -229,7 +338,7 @@ index 08ae3907..4ada4264 100644
          guard !isTransitioning else { return }
          if
              let currentViewController = pageViewController.viewControllers?.last,
-@@ -993,8 +1087,9 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
+@@ -1002,8 +1133,9 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
  
          guard
              completed,
@@ -241,29 +350,31 @@ index 08ae3907..4ada4264 100644
              pagesToPreload > 0
          else {
              return
-@@ -1109,6 +1204,10 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
+@@ -1117,6 +1249,11 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
+ // MARK: - Page Controller Data Source
  extension ReaderPagedViewController: UIPageViewControllerDataSource {
- 
      func pageViewController(_ pageViewController: UIPageViewController, viewControllerAfter viewController: UIViewController) -> UIViewController? {
 +        if usesMidSpine {
 +            let next = readingMode == .rtl ? getPageController(before: viewController) : getPageController(after: viewController)
++            if let next { pinToSpine(next) }
 +            return next ?? blankPage(beside: viewController)
 +        }
          switch readingMode {
              case .rtl:
                  return getPageController(before: viewController)
-@@ -1120,6 +1219,10 @@ extension ReaderPagedViewController: UIPageViewControllerDataSource {
+@@ -1128,6 +1265,11 @@ extension ReaderPagedViewController: UIPageViewControllerDataSource {
      }
  
      func pageViewController(_ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController) -> UIViewController? {
 +        if usesMidSpine {
 +            let previous = readingMode == .rtl ? getPageController(after: viewController) : getPageController(before: viewController)
++            if let previous { pinToSpine(previous) }
 +            return previous ?? blankPage(beside: viewController)
 +        }
          switch readingMode {
              case .rtl:
                  return getPageController(after: viewController)
-@@ -1130,6 +1233,11 @@ extension ReaderPagedViewController: UIPageViewControllerDataSource {
+@@ -1138,6 +1280,11 @@ extension ReaderPagedViewController: UIPageViewControllerDataSource {
          }
      }
  
@@ -275,7 +386,7 @@ index 08ae3907..4ada4264 100644
      func getPageController(after viewController: UIViewController) -> UIViewController? {
          guard let currentIndex = getIndex(of: viewController, pos: .second) else {
              return nil
-@@ -1460,3 +1568,7 @@ extension ReaderPagedViewController {
+@@ -1468,3 +1615,7 @@ extension ReaderPagedViewController {
          Self.splitPosition[key] = (page, offset)
      }
  }

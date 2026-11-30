@@ -57,7 +57,7 @@ index ae9ef105..90441eec 100644
  
      func hideAccessoryView() {
 diff --git a/Aidoku/Core/Library/Services/MangaManager.swift b/Aidoku/Core/Library/Services/MangaManager.swift
-index 50d266ec..642355a2 100644
+index 86c2174e..971b56db 100644
 --- a/Aidoku/Core/Library/Services/MangaManager.swift
 +++ b/Aidoku/Core/Library/Services/MangaManager.swift
 @@ -436,7 +436,11 @@ extension MangaManager {
